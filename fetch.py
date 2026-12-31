@@ -189,7 +189,25 @@ def cpi_yoy(values):
     return out
 
 
-def collect(key, cfg, today, probe=False):
+def official_rates(today, earliest="", expected=""):
+    """접속과 표 해석을 합쳐 총 네 번까지 시도한다. 매번 원문을 다시 받는다."""
+    delays = (0, 3, 6, 12)
+    for attempt, delay in enumerate(delays, 1):
+        if delay:
+            print(f"국가데이터처 물가표 재조회 · {delay}초 대기 후 {attempt}번째 시도", flush=True)
+            time.sleep(delay)
+        try:
+            rates, basis = official.read_cpi(_get(official.URL, tries=1), today)
+            latest = max(rates)
+            if latest < earliest or (expected and latest != expected):
+                raise ValueError("공식 물가 대상 월 불일치")
+            return rates, basis
+        except (EcosError, ValueError, TypeError, IndexError, OverflowError):
+            if attempt == len(delays):
+                raise EcosError("국가데이터처 공식 물가표 또는 대상 월 확인 실패") from None
+
+
+def collect(key, cfg, today, probe=False, *, publish=False, expected_month="", previous_month=""):
     series_data, errors, metadata = {}, {}, {}
     for k, s in cfg["series"].items():
         days = (9 if s["cycle"] == "D" else 180) if probe else 830
@@ -203,14 +221,16 @@ def collect(key, cfg, today, probe=False):
             errors[k] = reason
     basis = metadata.get("cpi", {}).get("unit", "")
     source = "missing"
-    calculated = cpi_yoy(series_data.get("cpi", {})) if not probe else {}
+    index = series_data.get("cpi", {})
     try:
-        rates, official_basis = official.read_cpi(_get(official.URL, 2), today)
-        if calculated and max(rates) < max(calculated):
-            raise ValueError("공식 자료 지연")
+        earliest = max(previous_month, max(index, default=""))
+        rates, official_basis = official_rates(today, earliest, expected_month)
         series_data["cpi_yoy"] = rates
         source, basis = "official", official_basis
-    except (EcosError, ValueError, TypeError, IndexError, OverflowError):
+    except EcosError:
+        if publish:
+            raise EcosError("공식 물가 또는 대상 월을 확인하지 못해 게시를 중단합니다. 기존 화면을 유지합니다.") from None
+        calculated = cpi_yoy(index) if not probe else {}
         if calculated:
             source = "calculated"
             series_data["cpi_yoy"] = calculated

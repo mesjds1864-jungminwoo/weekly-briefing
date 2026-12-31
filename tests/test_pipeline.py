@@ -14,6 +14,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import build
+import check_cpi
 import fetch
 import history
 import watchdog
@@ -57,6 +58,7 @@ class Pipeline(unittest.TestCase):
         self.stack.enter_context(mock.patch.object(build, "ROOT", self.root))
         self.stack.enter_context(mock.patch.dict(os.environ, SCHEDULE, clear=True))
         self.get = self.stack.enter_context(mock.patch.object(fetch, "_get", side_effect=fake_get))
+        self.sleep = self.stack.enter_context(mock.patch.object(fetch.time, "sleep"))
         self.log = self.stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
 
     def test_verify_and_default_do_not_publish_even_on_runner(self):
@@ -208,6 +210,115 @@ class Pipeline(unittest.TestCase):
         self.assertIn("소비자물가 상승률(계산값)", html)
         self.assertIn("원/달러 환율", html)
         self.assertFalse((self.out / "candidate").exists())
+        self.assertEqual(self.sleep.call_args_list, [mock.call(3), mock.call(6), mock.call(12)])
+
+    def test_official_retries_and_uses_fresh_response(self):
+        table = fake_get(official.URL).rsplit(b"<td>", 1)[0] + b"<td>3.7</td></tr></table>"
+        responses = mock.Mock(side_effect=[fetch.EcosError("offline"), b"<html/>", table])
+        def transient(url, tries=3):
+            if url == official.URL:
+                self.assertEqual(tries, 1)
+                return responses()
+            return fake_get(url, tries)
+        self.get.side_effect = transient
+        os.environ["EXPECTED_CPI_MONTH"] = "2026-12"
+        report = build.build(["--candidate"], TODAY)
+        self.assertEqual(self.sleep.call_args_list, [mock.call(3), mock.call(6)])
+        self.assertEqual(report["cpi_source"], "official")
+        self.assertEqual(report["monthly_state"]["cpi_yoy"]["value"], 3.7)
+        self.assertIn("3.7%", check_cpi.check(self.out / "candidate", "2026-12"))
+
+    def test_official_outage_blocks_both_publication_modes(self):
+        def down(url, tries=3):
+            if url == official.URL:
+                raise fetch.EcosError("offline")
+            return fake_get(url, tries)
+        self.get.side_effect = down
+        prior = self.root / "site/index.html"
+        prior.parent.mkdir()
+        prior.write_text("previous", "utf-8")
+        manual = {"GITHUB_EVENT_NAME": "workflow_dispatch", "AUTO_PUBLISH": "false",
+                  "PUBLISH_CONFIRM": "지금 게시합니다", "DEFAULT_BRANCH": "main",
+                  "GITHUB_REF": "refs/heads/main", "EXPECTED_CPI_MONTH": "2026-12"}
+        for env in (SCHEDULE, manual):
+            self.sleep.reset_mock()
+            self.get.reset_mock()
+            with mock.patch.dict(os.environ, env), mock.patch.object(fetch, "cpi_yoy") as calc:
+                with self.assertRaisesRegex(fetch.EcosError, "기존 화면"):
+                    build.build(["--candidate"], TODAY)
+                calc.assert_not_called()
+            self.assertEqual(sum(c.args[0] == official.URL for c in self.get.call_args_list), 4)
+            self.assertEqual(self.sleep.call_args_list, [mock.call(3), mock.call(6), mock.call(12)])
+            self.assertEqual(prior.read_text("utf-8"), "previous")
+            self.assertFalse((self.out / "candidate").exists())
+
+    def test_malformed_official_response_blocks_publication(self):
+        self.get.side_effect = lambda url, tries=3: b"<html/>" if url == official.URL else fake_get(url, tries)
+        with self.assertRaises(fetch.EcosError):
+            build.build(["--candidate"], TODAY)
+        self.assertEqual(self.sleep.call_count, 3)
+        self.assertFalse((self.out / "candidate").exists())
+
+    def test_required_month_must_match_latest_not_just_appear_in_table(self):
+        os.environ["EXPECTED_CPI_MONTH"] = "2026-11"
+        with self.assertRaises(fetch.EcosError):
+            build.build(["--candidate"], TODAY)
+        self.assertFalse((self.out / "candidate").exists())
+        self.assertEqual(self.sleep.call_count, 3)
+        self.assertEqual(build.build(["--verify"], TODAY)["cpi_source"], "official")
+
+    def test_invalid_month_rejected_before_connecting(self):
+        os.environ["EXPECTED_CPI_MONTH"] = "2026-13"
+        with self.assertRaisesRegex(fetch.EcosError, "YYYY-MM"):
+            build.build(["--candidate"], TODAY)
+        self.get.assert_not_called()
+
+    def test_reject_older_official_month_than_previous_publication(self):
+        report = build.build(["--verify"], TODAY)
+        report["mode"] = "candidate"
+        previous = self.root / "previous.json"
+        previous.write_text(json.dumps(report), "utf8")
+        old = fake_get(official.URL).replace(b"2026.10", b"2026.9").replace(
+            b"<th>11</th><th>12</th>", b"<th>10</th><th>11</th>")
+        self.assertEqual(max(official.read_cpi(old, TODAY)[0]), "2026-11")
+        self.get.side_effect = lambda url, tries=3: old if url == official.URL else fake_get(url, tries)
+        with self.assertRaises(fetch.EcosError):
+            build.build(["--candidate", "--previous", str(previous)], TODAY)
+        self.assertFalse((self.out / "candidate").exists())
+
+    def test_preflight_catches_display_or_source_changes(self):
+        build.build(["--candidate"], TODAY)
+        folder = self.out / "candidate"
+        path = folder / "site/index.html"
+        html = path.read_text("utf8")
+        self.assertIn("2026년 12월", check_cpi.check(folder))
+        with self.assertRaises(ValueError):
+            check_cpi.check(folder, "2026-11")
+        for text, changed in [("국가데이터처 공식 통계", "계산값"),
+                              ("<small>2026년 12월</small>", "<small>2026년 10월</small>"),
+                              ("<br>2026년 12월 ·", "<br>2026년 10월 ·"),
+                              ("소비자물가 상승률 <b>", "소비자물가 상승률 <b>9")]:
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                path.write_text(html.replace(text, changed), "utf8")
+                check_cpi.check(folder)
+        path.write_text(html, "utf8")
+        numbers = folder / "audit/numbers.json"
+        data = json.loads(numbers.read_text("utf8"))
+        data["series"]["cpi_yoy"]["2026-12"] = 3.8
+        numbers.write_text(json.dumps(data), "utf8")
+        with self.assertRaises(ValueError):
+            check_cpi.check(folder)
+
+    def test_calculated_verification_cannot_be_substituted_for_publication(self):
+        self.get.side_effect = lambda url, tries=3: b"invalid" if url == official.URL else fake_get(url, tries)
+        build.build(["--verify"], TODAY)
+        status = self.out / "verify/audit/status.json"
+        record = json.loads(status.read_text("utf8"))
+        self.assertEqual(record["cpi_source"], "calculated")
+        record["mode"] = "candidate"
+        status.write_text(json.dumps(record), "utf8")
+        with self.assertRaises(ValueError):
+            check_cpi.check(self.out / "verify")
 
     def test_schedule_monitor_korean_time(self):
         monday = dt.datetime(2027, 1, 4, 9, 17, tzinfo=history.KST)
@@ -245,3 +356,7 @@ class Pipeline(unittest.TestCase):
         self.assertNotIn("ECOS_API_KEY", deploy)
         self.assertIn("path: out/candidate/site", prepare)
         self.assertLess(prepare.index("name: run-record"), prepare.index("actions/upload-pages-artifact"))
+        self.assertEqual(prepare.count("EXPECTED_CPI_MONTH: ${{ inputs.expected_cpi_month }}"), 2)
+        self.assertLess(prepare.index("unittest discover"), prepare.index("python build.py --candidate"))
+        self.assertLess(prepare.index("python build.py --candidate"), prepare.index("python check_cpi.py"))
+        self.assertLess(prepare.index("python check_cpi.py"), prepare.index("name: run-record"))

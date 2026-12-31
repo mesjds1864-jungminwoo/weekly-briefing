@@ -5,6 +5,7 @@ import json
 import getpass
 import os
 import pathlib
+import re
 import shutil
 import sys
 import tempfile
@@ -94,7 +95,17 @@ def build(argv=None, today=None):
             key = getpass.getpass("ECOS 인증키 (저장하지 않음) > ").strip()
         if not args.probe and (not key or key == "sample"):
             raise EcosError("실자료 검증에는 ECOS_API_KEY가 필요합니다. 공개 표본은 --probe로 점검하세요.")
-        data = collect(key, cfg, today, probe=args.probe)
+        expected = os.getenv("EXPECTED_CPI_MONTH", "").strip() if args.candidate else ""
+        if expected and not re.fullmatch(r"20[0-9]{2}-(0[1-9]|1[0-2])", expected):
+            raise EcosError("게시 확인용 물가 대상 월은 YYYY-MM 형식으로 입력하세요.")
+        prior = (previous or {}).get("monthly_state", {}).get("cpi_yoy", {})
+        data = collect(key, cfg, today, probe=args.probe, publish=args.candidate,
+                       expected_month=expected, previous_month=prior.get("month", "") if args.candidate else "")
+        if args.candidate:
+            month = max(data["series"].get("cpi_yoy", {}), default="")
+            if (data.get("cpi_source") != "official" or not month or month < prior.get("month", "")
+                    or (expected and month != expected)):
+                raise EcosError("공식 물가와 대상 월을 확인할 수 없어 게시를 중단합니다.")
         report = validate(data, cfg, today, previous=previous, probe=args.probe)
         report["mode"] = mode
         for msg in report["warnings"]:

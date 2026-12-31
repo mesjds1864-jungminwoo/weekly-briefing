@@ -8,6 +8,10 @@ on:
         description: '즉시 공개하려면 지금 게시합니다 를 정확히 입력하세요'
         required: true
         type: string
+      expected_cpi_month:
+        description: '물가 대상 월(선택) · YYYY-MM 입력 시 공식 표의 최신 월이 일치해야 게시합니다'
+        required: false
+        type: string
 permissions: {}
 concurrency:
   group: weekly-briefing-pages
@@ -45,12 +49,17 @@ jobs:
           PUBLISH_CONFIRM: ${{ inputs.confirm }}
           AUTO_PUBLISH: ${{ vars.AUTO_PUBLISH }}
           FIRST_PUBLICATION: ${{ steps.history.outputs.first }}
+          EXPECTED_CPI_MONTH: ${{ inputs.expected_cpi_month }}
         run: |
           if [ "$FIRST_PUBLICATION" = "true" ]; then
             python build.py --candidate
           else
             python build.py --candidate --previous previous/status.json
           fi
+      - name: 게시 직전 공식 물가와 대상 월, 화면 및 인쇄본 대조
+        env:
+          EXPECTED_CPI_MONTH: ${{ inputs.expected_cpi_month }}
+        run: python check_cpi.py
       - name: 검증 기록과 사용 수치 먼저 보관
         uses: actions/upload-artifact@v7
         with:

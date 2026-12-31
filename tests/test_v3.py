@@ -98,7 +98,7 @@ class Statistics(unittest.TestCase):
             if url == official.URL:
                 raise fetch.EcosError("offline")
             return fake_get(url, tries)
-        with mock.patch.object(fetch, "_get", side_effect=offline):
+        with mock.patch.object(fetch, "_get", side_effect=offline), mock.patch("fetch.time.sleep"):
             data = fetch.collect("key", CFG, TODAY)
         report = validate(data, CFG, TODAY)
         self.assertEqual(report["cpi_source"], "calculated")
