@@ -132,6 +132,15 @@ def valid_link(link, cfg):
         return False
 
 
+def relevant_news(title, keywords):
+    """기관명만 포함된 제목은 빼고 경제 지표가 명시된 기사만 고른다."""
+    compact = "".join(title.split()).casefold()
+    if compact.startswith(("[인사]", "[부고]")):
+        return False
+    terms = ("".join(word.split()).casefold() for word in keywords)
+    return any(term in compact for term in terms if term not in {"", "은행", "한국은행", "한은"})
+
+
 def news(cfg, today, now=None):
     """한국 시간으로 오늘을 포함한 최근 N일의 기사만 최신순으로 반환한다."""
     now = now or dt.datetime.now(KST)
@@ -148,7 +157,7 @@ def news(cfg, today, now=None):
             for it in channel.findall("item"):
                 title = (it.findtext("title") or "").strip()
                 link = (it.findtext("link") or "").strip()
-                if not any(word in title for word in cfg["keywords"]):
+                if not relevant_news(title, cfg["keywords"]):
                     continue
                 try:
                     pub = email.utils.parsedate_to_datetime(it.findtext("pubDate") or "")

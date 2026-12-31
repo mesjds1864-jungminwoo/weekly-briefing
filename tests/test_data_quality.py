@@ -32,11 +32,26 @@ def row(k, stamp, value):
 
 
 class DataQuality(unittest.TestCase):
+    def test_same_bond_title_for_mobile_print_and_archive(self):
+        data = fixture()
+        r = analyze(data)
+        page = render(r, data, CFG, TODAY)
+        title = "기준금리는 그대로, 국고채 3년 금리는 올랐어요"
+        self.assertEqual(r["headline"], title)
+        self.assertIn("<h1>" + title + "</h1>", page.replace("<br>", " "))
+        self.assertIn("<h2>" + title + "</h2>", page.split('<article class="paper">')[1])
+        self.assertNotIn("시장금리는", page)
+
+    def test_small_change_is_not_unchanged(self):
+        data = fixture()
+        data["series"]["base"]["2026-12-31"] += 0.01
+        self.assertIn("기준금리는 비슷하고 국고채 3년 금리는", analyze(data)["headline"])
+
     def test_weekly_fall_quarterly_rise(self):
         data = daily(D(2027, 1, 8), .5, .5)
         data["series"]["ktb3"]["2027-01-08"] = 3.1
         r = analyze(data)
-        self.assertIn("시장금리는 내렸어요", r["headline"])
+        self.assertIn("국고채 3년 금리는 내렸어요", r["headline"])
         self.assertIn("3.500%에서 3.100%", r["lead"])
         self.assertIn("3.00%에서 3.50%", r["quarter_lead"])
         self.assertEqual(r["rows"][3]["d"][0], "−0.40%p")
@@ -190,3 +205,16 @@ class SourceChecks(unittest.TestCase):
         self.assertEqual(self.rss("<broken>"), ([], "failed"))
         with mock.patch.object(fetch, "_get", side_effect=fetch.EcosError("offline")):
             self.assertEqual(fetch.news(CFG["news"], TODAY), ([], "failed"))
+
+    def test_exclude_personnel_obituaries_and_bank_names_alone(self):
+        titles = ["[인사] 부산은행", "한국은행 관련 영상 유포한 유튜버 내사",
+                  " [부고] 환율 담당 부장", " [ 인사 ] 한국은행 금통위",
+                  "한은 신임 부총재", "은행 지점 이전", "환율 하락", "한국은행 기준금리 결정",
+                  "은행 대출 금리 하락", "국고채 금리 보합"]
+        body = "".join(f"<item><title>{t}</title><link>https://www.yna.co.kr/view/{i}</link>"
+                       "<pubDate>Fri, 01 Jan 2027 00:00:00 +0900</pubDate></item>"
+                       for i, t in enumerate(titles))
+        news, state = self.rss(body)
+        self.assertEqual(state, "ok")
+        self.assertEqual([n["title"] for n in news], titles[-4:])
+        self.assertFalse(fetch.relevant_news("한국은행 행사", ["한국은행", "은행", "한은"]))

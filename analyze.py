@@ -102,17 +102,18 @@ def precision(data, key, pair, offset=0):
     return places({month: data["series"][key].get(month, 0)})
 
 
-def headline(b, m, f):
+def headline(b, m, f, base_unchanged=False):
     if b == m == "flat":
         return {"up": "금리는 비슷하고 환율은 올랐어요", "down": "금리는 비슷하고 환율은 내렸어요", "flat": "금리와 환율 모두 큰 변화가 없어요"}[f]
     v = {"up": "올랐어요", "down": "내렸어요", "flat": "비슷해요"}
     if b == m:
-        return f"기준금리와 시장금리가 함께 {v[b]}"
+        return f"기준금리와 국고채 3년 금리가 함께 {v[b]}"
     if b == "flat":
-        return f"기준금리는 비슷하고 시장금리는 {v[m]}"
+        prefix = "기준금리는 그대로," if base_unchanged else "기준금리는 비슷하고"
+        return f"{prefix} 국고채 3년 금리는 {v[m]}"
     if m == "flat":
-        return f"기준금리는 {'올랐지만' if b == 'up' else '내렸지만'} 시장금리는 비슷해요"
-    return f"기준금리는 {'올랐는데' if b == 'up' else '내렸는데'} 시장금리는 {v[m]}"
+        return f"기준금리는 {'올랐지만' if b == 'up' else '내렸지만'} 국고채 3년 금리는 비슷해요"
+    return f"기준금리는 {'올랐는데' if b == 'up' else '내렸는데'} 국고채 3년 금리는 {v[m]}"
 
 
 def moved(x, n, unit, flat=RATE_FLAT):
@@ -187,7 +188,7 @@ def analyze(data, asof=None):
     elif y is not None and wy != "flat" and wy != w["ktb3"]:
         head = f"전분기와 비교하면 {gain[w['ktb3']]}, 1년 전과 비교하면 {gain[wy]} 방향이에요"
     else:
-        head = f"시장금리가 {'올라' if w['ktb3'] == 'up' else '내려'} 채권 {gain[w['ktb3']]} 방향이에요"
+        head = f"국고채 3년 금리가 {'올라' if w['ktb3'] == 'up' else '내려'} 채권 {gain[w['ktb3']]} 방향이에요"
     txt = "다른 조건이 같다면 금리가 오를 때 고정금리 채권 가격이 하락하고, 내릴 때 상승해요. " + (
         f"국고채 3년 금리는 {bl}과 비슷해요." if w["ktb3"] == "flat" else f"국고채 3년 금리는 {bl}보다 {num(abs(x))}%p {'높아요' if x > 0 else '낮아요'}.")
     if y is not None:
@@ -260,7 +261,8 @@ def analyze(data, asof=None):
     if complete:
         change = {k: now[k] - week[k] for k in NAMES}
         title = headline(way(change["base"]), way(change["ktb3"]),
-                         way(change["fx"] / week["fx"] * 100, FX_FLAT_PCT))
+                         way(change["fx"] / week["fx"] * 100, FX_FLAT_PCT),
+                         base_unchanged=change["base"] == 0)
         weekly_chart = [(NAMES[k].replace("한은 ", ""), now[k], week[k])
                         for k in ("base", "cd", "ktb3", "ktb10")]
         weekly_lead = (f"국고채 3년 금리는 {num(week['ktb3'], 3)}%에서 {num(now['ktb3'], 3)}%로, "

@@ -36,7 +36,7 @@ class T(unittest.TestCase):
 
     def test_sample_numbers(self):
         r = analyze(json.loads((ROOT / "tests/fixture.json").read_text("utf-8")))
-        self.assertEqual(r["headline"], "기준금리는 비슷하고 시장금리는 올랐어요")
+        self.assertEqual(r["headline"], "기준금리는 그대로, 국고채 3년 금리는 올랐어요")
         self.assertEqual([x["d"] for x in r["rows"]], [["−9.5원", "−26.9원", "−113.1원"], ["같음", "+0.25%p", "+0.75%p"],
                          ["−0.01%p", "+0.19%p", "미확인"], ["+0.06%p", "−0.50%p", "+0.56%p"], ["+0.04%p", "−0.73%p", "+0.30%p"]])
         self.assertIn("1.10%p로 전달보다 0.08%p 커졌어요", r["sections"][0][2])

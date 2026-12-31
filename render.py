@@ -102,7 +102,7 @@ def market(r, data, cfg):
                   f'<select id="indicator">{options}</select>{charts}'
                   '<p class="hint">매주 같은 요일을 기준으로 잡았어요. 그날 값이 없으면 앞선 6일 안의 마지막 값을 써요. 자료가 없는 주는 선을 잇지 않아요.</p>',
                   "그래프와 숫자", "trends")
-    basis = (f'<ul>{dates}</ul><p>환율은 오후 3시 30분 종가예요. 제목의 시장금리는 국고채 3년물이에요. '
+    basis = (f'<ul>{dates}</ul><p>환율은 오후 3시 30분 종가예요. '
              f'금리 {RATE_FLAT}%p, 환율 {FX_FLAT_PCT}% 미만의 변동은 비슷한 수준으로 봐요.</p>'
              f'<p>큰 변동은 전주 대비 금리 {params["important_rate_pp"]}%p 또는 환율 {params["important_fx_pct"]}% 이상일 때 표시해요.</p>')
     return ('<section class="market"><h2 class="sr">이번 주 주요 지표</h2>' + heads + cards +
@@ -212,10 +212,7 @@ def render(R, data, cfg, today, mode="preview"):
         news = (f'<button class="news" type="button" data-jump="monthly"><em>새 발표</em>'
                 f'<span>{e(first["m"].split()[-1])} {e(first["name"])} {e(first["v"])}{more}</span><span>›</span></button>')
     since = f'{a.year}년 {a.month}월 {a.day}일 기준'
-    lead = R["headline"].replace("시장금리", "국고채 3년 금리")
-    if next(row for row in R["rows"] if row["key"] == "base")["d"][0] == "같음":
-        lead = lead.replace("기준금리는 비슷하고", "기준금리는 그대로,")
-    lead_html = e(lead).replace("그대로, 국고채", "그대로,<br>국고채")
+    lead_html = e(R["headline"]).replace("그대로, 국고채", "그대로,<br>국고채")
     logo = ('<svg viewBox="0 0 36 36" width="31" height="31" aria-hidden="true"><rect width="36" height="36" rx="10" fill="#165740"/>'
             '<path fill="#ffdc86" d="M8 21a10 10 0 0 1 20 0Z"/><path d="M7 25h22M18 5v3M6 11l3 2M30 11l-3 2" stroke="white" stroke-width="2" stroke-linecap="round"/></svg>')
     return f'''<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8">
