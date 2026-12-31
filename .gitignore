@@ -1,0 +1,9 @@
+out/
+site/
+previous/
+data/latest.json
+__pycache__/
+*.py[cod]
+.env
+.env.*
+*.key

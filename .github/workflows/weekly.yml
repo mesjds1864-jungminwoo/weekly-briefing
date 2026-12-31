@@ -1,0 +1,29 @@
+name: 실자료 검증 전용
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: python -m unittest discover -s tests -v
+      - name: 실자료 수집 및 검증
+        env:
+          ECOS_API_KEY: ${{ secrets.ECOS_API_KEY }}
+        run: python build.py --verify
+      - uses: actions/upload-artifact@v7
+        with:
+          name: verification
+          path: out/verify/
+          if-no-files-found: error
+          retention-days: 7
